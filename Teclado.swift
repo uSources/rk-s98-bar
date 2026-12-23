@@ -77,14 +77,20 @@ final class Teclado: @unchecked Sendable {
         guard r == kIOReturnSuccess else { throw ErrorTeclado.fallo(String(format: "Error USB 0x%X", r)) }
     }
 
+    /// Pide un dato y espera la respuesta. Si el teclado aún estaba con el comando anterior,
+    /// contesta con el ack de ese comando: en ese caso se vuelve a preguntar.
     private func pedir(_ d: IOHIDDevice, _ p: [UInt8]) throws -> [UInt8] {
-        try enviar(d, p)
-        usleep(50_000)
-        var b = [UInt8](repeating: 0, count: 520)
-        var n = b.count
-        let r = IOHIDDeviceGetReport(d, kIOHIDReportTypeFeature, 9, &b, &n)
-        guard r == kIOReturnSuccess else { throw ErrorTeclado.fallo(String(format: "Error USB 0x%X", r)) }
-        return Array(b[0..<n])
+        for _ in 0..<3 {
+            try enviar(d, p)
+            usleep(50_000)
+            var b = [UInt8](repeating: 0, count: 520)
+            var n = b.count
+            let r = IOHIDDeviceGetReport(d, kIOHIDReportTypeFeature, 9, &b, &n)
+            guard r == kIOReturnSuccess else { throw ErrorTeclado.fallo(String(format: "Error USB 0x%X", r)) }
+            if n >= 2, b[1] == p[1] { return Array(b[0..<n]) }
+            usleep(100_000)
+        }
+        throw ErrorTeclado.fallo("Respuesta inesperada.")
     }
 
     // MARK: Información
@@ -107,7 +113,10 @@ final class Teclado: @unchecked Sendable {
                               UInt8(c.month!), UInt8(c.day!),
                               UInt8(c.hour!), UInt8(c.minute!), UInt8(c.second!),
                               UInt8(c.weekday! - 1), 0, 0, 0]
-        try conDispositivo { d in try enviar(d, paquete(0x0B, largo: 14, datos: datos)) }
+        try conDispositivo { d in
+            try enviar(d, paquete(0x0B, largo: 14, datos: datos))
+            usleep(100_000)      // el teclado ignora lo que le llegue mientras procesa la hora
+        }
     }
 
     // MARK: Luces

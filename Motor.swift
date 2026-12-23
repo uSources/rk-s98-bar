@@ -106,6 +106,9 @@ final class Motor: ObservableObject {
     // Interno
     private var ultimoVolumen: Int?
     private var ultimoEnvioEstado = Date.distantPast
+    private var conectando = false
+    private var ultimoIntentoConexion = Date.distantPast
+    private var ultimoFallo: String?
     private var capas: [String: (prioridad: Int, luces: Luces)] = [:]
     private var escribiendoLuces = false
     private var ultimaEscrituraLuces = Date.distantPast
@@ -195,17 +198,26 @@ final class Motor: ObservableObject {
 
     // MARK: Conexión, volumen y hora
 
-    func conectar() {
+    /// Único sitio que marca el teclado como conectado.
+    func conectar(pedirPermiso: Bool = true) {
+        guard !conectando else { return }
+        conectando = true
+        ultimoIntentoConexion = Date()
         // macOS exige "Monitorización de entrada" para abrir un teclado USB.
-        if IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted {
+        if pedirPermiso, IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted {
             _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
         }
         teclado.cola.async { [teclado] in
             var fw: String?, p: [UInt8]?, fallo: String?
             do { fw = try teclado.firmware(); p = try teclado.leerPerfil() }
             catch { fallo = error.localizedDescription }
-            registrar("conectar: fw=\(fw ?? "-") perfil=\(p != nil) fallo=\(fallo ?? "-") acceso=\(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent).rawValue)")
             DispatchQueue.main.async {
+                self.conectando = false
+                // Un mismo fallo repetido se anota y se avisa solo la primera vez.
+                let repetido = fw == nil && !pedirPermiso && fallo == self.ultimoFallo
+                self.ultimoFallo = fallo
+                guard !repetido else { return }
+                registrar("conectar: fw=\(fw ?? "-") perfil=\(p != nil) fallo=\(fallo ?? "-") acceso=\(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent).rawValue)")
                 self.conectado = fw != nil
                 self.firmware = fw ?? "?"
                 if let p { self.base = self.base ?? p; self.mostrado = p }
@@ -224,21 +236,24 @@ final class Motor: ObservableObject {
     private func ticRapido() {
         if case .trabajo(let fin) = pomodoro, Date() >= fin { cambiarPomodoro(.descanso(fin: Date().addingTimeInterval(Double(ajustes.pomodoroDescanso) * 60))) }
         if case .descanso(let fin) = pomodoro, Date() >= fin { cambiarPomodoro(.trabajo(fin: Date().addingTimeInterval(Double(ajustes.pomodoroTrabajo) * 60))) }
-        guard subida == nil else { return }
+        guard subida == nil, !conectando else { return }
+        guard conectado else {
+            if Date().timeIntervalSince(ultimoIntentoConexion) > 5 { conectar(pedirPermiso: false) }
+            return
+        }
         leerLucesDelTeclado()
         let v = ajustes.volumen ? (volumenMac() ?? ultimoVolumen ?? 0) : 0
         let cambio = ajustes.volumen && v != ultimoVolumen
-        guard cambio || Date().timeIntervalSince(ultimoEnvioEstado) > (conectado ? 600 : 5) else { return }
+        guard cambio || Date().timeIntervalSince(ultimoEnvioEstado) > 600 else { return }
         ultimoEnvioEstado = Date()
         ultimoVolumen = v
         teclado.cola.async { [teclado] in
             let ok = (try? teclado.estadoPantalla(volumen: v)) != nil
             DispatchQueue.main.async {
-                let antes = self.conectado
-                self.conectado = ok
-                if ok && !antes { self.conectar() }
-                if !ok && antes { self.conectar() }
-                if !ok { self.ultimoVolumen = nil }
+                guard !ok else { return }
+                self.conectado = false
+                self.ultimoVolumen = nil
+                self.conectar(pedirPermiso: false)
             }
         }
     }

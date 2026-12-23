@@ -32,7 +32,8 @@ codesign --force --sign - -r="designated => identifier \"local.rks98bar\"" "$APP
 echo "Listo: $APP"
 
 # Instala en /Applications y la vuelve a abrir
-pkill -x RKS98Bar 2>/dev/null; sleep 1
+pkill -x RKS98Bar 2>/dev/null || true   # si no estaba abierta, sigue
+sleep 1
 rm -rf "/Applications/$APP" && cp -R "$APP" /Applications/
 open "/Applications/$APP"
 echo "Instalada en /Applications"
