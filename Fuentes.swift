@@ -120,20 +120,30 @@ struct Evento: Equatable {
 
 final class FuenteCalendario {
     let store = EKEventStore()
-    private(set) var permiso = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+    private(set) var permiso = FuenteCalendario.autorizado(.event)
 
     func pedirPermiso(_ hecho: @escaping (Bool) -> Void) {
-        store.requestFullAccessToEvents { ok, _ in
-            DispatchQueue.main.async { self.permiso = ok; hecho(ok) }
-        }
+        pedirAcceso(.event) { ok in self.permiso = ok; hecho(ok) }
     }
 
-    private(set) var permisoRecordatorios = EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
+    private(set) var permisoRecordatorios = FuenteCalendario.autorizado(.reminder)
 
     func pedirPermisoRecordatorios(_ hecho: @escaping (Bool) -> Void) {
-        store.requestFullAccessToReminders { ok, _ in
-            DispatchQueue.main.async { self.permisoRecordatorios = ok; hecho(ok) }
-        }
+        pedirAcceso(.reminder) { ok in self.permisoRecordatorios = ok; hecho(ok) }
+    }
+
+    /// macOS 14 separó el acceso total del de solo escritura; macOS 13 solo tiene un permiso.
+    private static func autorizado(_ tipo: EKEntityType) -> Bool {
+        let estado = EKEventStore.authorizationStatus(for: tipo)
+        if #available(macOS 14.0, *) { return estado == .fullAccess }
+        return estado == .authorized
+    }
+
+    private func pedirAcceso(_ tipo: EKEntityType, _ hecho: @escaping (Bool) -> Void) {
+        let respuesta: (Bool, Error?) -> Void = { ok, _ in DispatchQueue.main.async { hecho(ok) } }
+        guard #available(macOS 14.0, *) else { return store.requestAccess(to: tipo, completion: respuesta) }
+        if tipo == .event { store.requestFullAccessToEvents(completion: respuesta) }
+        else { store.requestFullAccessToReminders(completion: respuesta) }
     }
 
     /// Recordatorios pendientes para hoy (o atrasados), ordenados por fecha.
